@@ -159,6 +159,7 @@ def evaluate_model(
     scaler: Any,
     df_columns: Any,
     target_feature: str = "T_(degC)",
+    include_horizon_metrics: bool = True,
 ) -> Dict[str, Any]:
     """
     Full evaluation pipeline for a forecasting model.
@@ -202,7 +203,9 @@ def evaluate_model(
     )
 
     global_metrics = compute_global_metrics(y_true, y_pred)
-    horizon_metrics = compute_horizon_metrics(y_true, y_pred)
+    horizon_metrics = (
+        compute_horizon_metrics(y_true, y_pred) if include_horizon_metrics else {}
+    )
 
     logger.info(
         "Evaluation complete | loss=%.4f rmse_scaled=%.4f rmse=%.4f mae=%.4f corr=%.4f r2=%.4f",
@@ -214,15 +217,15 @@ def evaluate_model(
         global_metrics["r2"],
     )
 
-    return {
+    results = {
         "test_loss": test_loss,
         "test_rmse": test_rmse,
         "rmse_global": global_metrics["rmse"],
         "mae_global": global_metrics["mae"],
         "corr_global": global_metrics["corr"],
         "r2_global": global_metrics["r2"],
-        "rmse_h": horizon_metrics["rmse_h"],
-        "mae_h": horizon_metrics["mae_h"],
         "y_pred_unscaled": y_pred,
         "y_test_unscaled": y_true,
     }
+    results.update(horizon_metrics)
+    return results

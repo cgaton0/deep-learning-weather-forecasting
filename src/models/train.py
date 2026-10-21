@@ -38,6 +38,12 @@ def get_callbacks(
     model_name: str,
     patience: int = 10,
     checkpoint_dir: Optional[PathLike] = None,
+    early_stopping_enabled: bool = True,
+    early_stopping_monitor: str = "val_loss",
+    restore_best_weights: bool = True,
+    model_checkpoint_enabled: bool = True,
+    model_checkpoint_monitor: str = "val_loss",
+    save_best_only: bool = True,
 ) -> List[Callback]:
     """
     Create training callbacks (early stopping + the best checkpoint).
@@ -60,21 +66,30 @@ def get_callbacks(
     if checkpoint_dir is None:
         checkpoint_dir = project_path("outputs", "models")
 
-    checkpoint_dir = Path(checkpoint_dir)
-    ensure_dir(checkpoint_dir)
+    callbacks: List[Callback] = []
+    if early_stopping_enabled:
+        callbacks.append(
+            EarlyStopping(
+                monitor=early_stopping_monitor,
+                patience=patience,
+                restore_best_weights=restore_best_weights,
+            )
+        )
 
-    ckpt_path = checkpoint_dir / f"{model_name}.keras"
+    if model_checkpoint_enabled:
+        checkpoint_dir = Path(checkpoint_dir)
+        ensure_dir(checkpoint_dir)
+        ckpt_path = checkpoint_dir / f"{model_name}.keras"
+        callbacks.append(
+            ModelCheckpoint(
+                filepath=ckpt_path,
+                monitor=model_checkpoint_monitor,
+                save_best_only=save_best_only,
+            )
+        )
 
-    logger.info(
-        "Using callbacks: EarlyStopping(patience=%d), ModelCheckpoint(%s)",
-        patience,
-        ckpt_path,
-    )
-
-    return [
-        EarlyStopping(monitor="val_loss", patience=patience, restore_best_weights=True),
-        ModelCheckpoint(filepath=ckpt_path, monitor="val_loss", save_best_only=True),
-    ]
+    logger.info("Using %d configured training callback(s)", len(callbacks))
+    return callbacks
 
 
 def _history_to_dict(history: History) -> Dict[str, Any]:
@@ -125,6 +140,13 @@ def train_model(
     seed: int = 42,
     patience: int = 10,
     checkpoint_dir: Optional[PathLike] = None,
+    shuffle: bool = False,
+    early_stopping_enabled: bool = True,
+    early_stopping_monitor: str = "val_loss",
+    restore_best_weights: bool = True,
+    model_checkpoint_enabled: bool = True,
+    model_checkpoint_monitor: str = "val_loss",
+    save_best_only: bool = True,
     verbose: int = 1,
 ) -> Tuple[Model, History]:
     """
@@ -165,7 +187,15 @@ def train_model(
 
     set_seeds(seed)
     callbacks = get_callbacks(
-        model.name, patience=patience, checkpoint_dir=checkpoint_dir
+        model.name,
+        patience=patience,
+        checkpoint_dir=checkpoint_dir,
+        early_stopping_enabled=early_stopping_enabled,
+        early_stopping_monitor=early_stopping_monitor,
+        restore_best_weights=restore_best_weights,
+        model_checkpoint_enabled=model_checkpoint_enabled,
+        model_checkpoint_monitor=model_checkpoint_monitor,
+        save_best_only=save_best_only,
     )
 
     logger.info(
@@ -174,7 +204,7 @@ def train_model(
         epochs,
         batch_size,
         seed,
-        False,
+        shuffle,
     )
 
     history = model.fit(
@@ -183,7 +213,7 @@ def train_model(
         validation_data=(x_val, y_val),
         batch_size=batch_size,
         epochs=epochs,
-        shuffle=False,  # keep temporal order
+        shuffle=shuffle,
         callbacks=callbacks,
         verbose=verbose,
     )

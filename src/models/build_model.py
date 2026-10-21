@@ -28,6 +28,12 @@ def model_cnn_bilstm(
     dropout_rate: float,
     input_shape: Tuple[int, int],
     output_size: int,
+    conv_filters: int = 32,
+    conv_kernel_size: int = 5,
+    conv_padding: str = "same",
+    optimizer: str = "adam",
+    loss: str = "mean_squared_error",
+    model_name: str = "CNN_BiLSTM",
 ) -> Model:
     """
     Build a CNN + BiLSTM model for multistep time series forecasting.
@@ -67,20 +73,37 @@ def model_cnn_bilstm(
         )
     if output_size <= 0:
         raise ValueError("output_size must be a positive integer.")
+    if conv_filters <= 0:
+        raise ValueError("conv_filters must be a positive integer.")
+    if conv_kernel_size <= 0:
+        raise ValueError("conv_kernel_size must be a positive integer.")
+    if conv_padding not in {"valid", "same", "causal"}:
+        raise ValueError("conv_padding must be 'valid', 'same', or 'causal'.")
 
     logger.info(
-        "Building model CNN_BiLSTM (units=%d, dropout=%.3f, input_shape=%s, output_size=%d)",
+        "Building model %s (units=%d, dropout=%.3f, conv_filters=%d, "
+        "kernel_size=%d, padding=%s, input_shape=%s, output_size=%d)",
+        model_name,
         units,
         dropout_rate,
+        conv_filters,
+        conv_kernel_size,
+        conv_padding,
         input_shape,
         output_size,
     )
 
-    model = Sequential(name="CNN_BiLSTM")
+    model = Sequential(name=model_name)
     model.add(Input(shape=input_shape))
 
     # CNN block
-    model.add(Conv1D(filters=units, kernel_size=5, padding="same"))
+    model.add(
+        Conv1D(
+            filters=conv_filters,
+            kernel_size=conv_kernel_size,
+            padding=conv_padding,
+        )
+    )
     model.add(BatchNormalization())
     model.add(ReLU())
 
@@ -97,8 +120,8 @@ def model_cnn_bilstm(
     model.add(Dense(output_size))
 
     model.compile(
-        optimizer="adam",
-        loss="mean_squared_error",
+        optimizer=optimizer,
+        loss=loss,
         metrics=["root_mean_squared_error"],
     )
 

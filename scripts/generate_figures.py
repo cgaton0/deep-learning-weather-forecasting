@@ -2,19 +2,27 @@
 Generate figures from saved artifacts (history, metrics, predictions).
 
 Usage:
-    python scripts/generate_figures.py           # Save only
-    python scripts/generate_figures.py --show   # Save and display
+    python scripts/generate_figures.py             # Use plots.show_figures
+    python scripts/generate_figures.py --show      # Save and display
+    python scripts/generate_figures.py --no-show   # Save only
 """
 
 import argparse
 import json
 import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 import numpy as np
 
+# Allow the documented direct invocation: python scripts/generate_figures.py
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.config import load_config
 from src.utils import ensure_dir, project_path, setup_logging
 from src.visualizations.plots import (
     plot_horizon_comparison,
@@ -42,12 +50,17 @@ def _maybe_get_list(d: Dict[str, Any], key: str) -> Optional[Sequence[float]]:
     return v if isinstance(v, list) else None
 
 
-def main(show: bool = False) -> None:
+def main(config_path: str = "configs/baseline.yaml", show: Optional[bool] = None) -> None:
     setup_logging(level=logging.INFO)
+    cfg = load_config(config_path)
+    paths_cfg = cfg["paths"]
+    plots_cfg = cfg["plots"]
+    if show is None:
+        show = plots_cfg["show_figures"]
 
-    outputs_metrics_dir = project_path("outputs", "metrics")
-    outputs_predictions_dir = project_path("outputs", "predictions")
-    outputs_figures_dir = project_path("outputs", "figures")
+    outputs_metrics_dir = project_path(paths_cfg["metrics_dir"])
+    outputs_predictions_dir = project_path(paths_cfg["predictions_dir"])
+    outputs_figures_dir = project_path(paths_cfg["figures_dir"])
 
     ensure_dir(outputs_figures_dir)
 
@@ -110,7 +123,7 @@ def main(show: bool = False) -> None:
     plot_random_samples(
         y_true,
         y_pred,
-        seed=42,
+        seed=plots_cfg["random_samples_seed"],
         save_path=outputs_figures_dir / "random_samples.png",
         show=show,
     )
@@ -121,10 +134,16 @@ def main(show: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate model evaluation figures.")
     parser.add_argument(
+        "--config",
+        default="configs/baseline.yaml",
+        help="Path to the YAML configuration file.",
+    )
+    parser.add_argument(
         "--show",
-        action="store_true",
-        help="Display figures interactively in addition to saving them.",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override plots.show_figures from the configuration.",
     )
 
     args = parser.parse_args()
-    main(show=args.show)
+    main(config_path=args.config, show=args.show)

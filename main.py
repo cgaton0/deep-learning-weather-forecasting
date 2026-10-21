@@ -48,7 +48,11 @@ def load_windows(processed_dir: Path) -> Tuple[np.ndarray, ...]:
     return x_train, y_train, x_val, y_val, x_test, y_test
 
 
-def artifacts_exist(processed_dir: Path, scaler_path: Path) -> bool:
+def artifacts_exist(
+    processed_dir: Path,
+    scaler_path: Path,
+    expected_dataset_config: Dict[str, Any] | None = None,
+) -> bool:
     """
     Check whether required dataset artifacts already exist on disk.
     """
@@ -61,7 +65,18 @@ def artifacts_exist(processed_dir: Path, scaler_path: Path) -> bool:
         processed_dir / "y_test.npy",
         processed_dir / "train_raw.parquet",
     ]
-    return all(p.exists() for p in required) and scaler_path.exists()
+    if not all(p.exists() for p in required) or not scaler_path.exists():
+        return False
+
+    if expected_dataset_config is not None:
+        config_path = processed_dir / "dataset_config.yaml"
+        if not config_path.exists():
+            return False
+        if load_config(config_path) != expected_dataset_config:
+            logger.info("Preprocessing configuration changed; rebuilding artifacts.")
+            return False
+
+    return True
 
 
 def _save_metrics(results: Dict[str, Any], out_path: Path) -> None:
@@ -115,7 +130,8 @@ def main() -> None:
     project_cfg = cfg.get("project", {})
 
     logger.info(
-        "Starting experiment: %s",
+        "Starting project '%s', experiment '%s'",
+        project_cfg.get("name", "unnamed_project"),
         project_cfg.get("experiment_name", "unnamed_experiment"),
     )
 
@@ -124,15 +140,18 @@ def main() -> None:
     outputs_models_dir = project_path(paths_cfg["models_dir"])
     outputs_metrics_dir = project_path(paths_cfg["metrics_dir"])
     outputs_predictions_dir = project_path(paths_cfg["predictions_dir"])
+    outputs_figures_dir = project_path(paths_cfg["figures_dir"])
 
     ensure_dir(outputs_models_dir)
     ensure_dir(outputs_metrics_dir)
     ensure_dir(outputs_predictions_dir)
+    ensure_dir(outputs_figures_dir)
 
     run_config_path = outputs_metrics_dir / "run_config.yaml"
     save_config(cfg, run_config_path)
 
-    if not artifacts_exist(processed_dir, scaler_path):
+    dataset_config = {"data": data_cfg, "windowing": window_cfg}
+    if not artifacts_exist(processed_dir, scaler_path, dataset_config):
         logger.info("Processed artifacts not found. Building dataset...")
 
         x_train, y_train, x_val, y_val, x_test, y_test, scaler = build_dataset(
@@ -149,6 +168,7 @@ def main() -> None:
             scaler_path=scaler_path,
             reuse_scaler=False,
         )
+        save_config(dataset_config, processed_dir / "dataset_config.yaml")
     else:
         logger.info("Processed artifacts found. Loading from disk...")
 
@@ -163,14 +183,28 @@ def main() -> None:
     input_shape = x_train.shape[1:]
     output_size = y_train.shape[1]
 
+    if model_cfg["name"] != "CNN_BiLSTM":
+        raise ValueError(
+            f"Unsupported model.name '{model_cfg['name']}'. Supported: CNN_BiLSTM."
+        )
+
+    conv_cfg = model_cfg["conv1d"]
     model = model_cnn_bilstm(
         units=model_cfg["units"],
         dropout_rate=model_cfg["dropout"],
         input_shape=input_shape,
         output_size=output_size,
+        conv_filters=conv_cfg["filters"],
+        conv_kernel_size=conv_cfg["kernel_size"],
+        conv_padding=conv_cfg["padding"],
+        optimizer=training_cfg["optimizer"],
+        loss=training_cfg["loss"],
+        model_name=model_cfg["name"],
     )
 
     logger.info("Training model...")
+    early_stopping_cfg = training_cfg["callbacks"]["early_stopping"]
+    checkpoint_cfg = training_cfg["callbacks"]["model_checkpoint"]
     model, history = train_model(
         model=model,
         x_train=x_train,
@@ -180,7 +214,14 @@ def main() -> None:
         batch_size=training_cfg["batch_size"],
         epochs=training_cfg["epochs"],
         seed=project_cfg.get("random_seed", training_cfg.get("seed", 42)),
-        patience=training_cfg["callbacks"]["early_stopping"]["patience"],
+        shuffle=training_cfg["shuffle"],
+        patience=early_stopping_cfg["patience"],
+        early_stopping_enabled=early_stopping_cfg["enabled"],
+        early_stopping_monitor=early_stopping_cfg["monitor"],
+        restore_best_weights=early_stopping_cfg["restore_best_weights"],
+        model_checkpoint_enabled=checkpoint_cfg["enabled"],
+        model_checkpoint_monitor=checkpoint_cfg["monitor"],
+        save_best_only=checkpoint_cfg["save_best_only"],
         checkpoint_dir=outputs_models_dir,
     )
 
@@ -195,12 +236,13 @@ def main() -> None:
         scaler=scaler,
         df_columns=train_df.columns,
         target_feature=window_cfg["target_feature"],
+        include_horizon_metrics=cfg["evaluation"]["compute_horizon_metrics"],
     )
 
     metrics_path = outputs_metrics_dir / "metrics.json"
     _save_metrics(results, metrics_path)
 
-    if cfg.get("evaluation", {}).get("save_predictions", True):
+    if cfg["evaluation"]["save_predictions"]:
         np.save(
             outputs_predictions_dir / "y_pred_unscaled.npy",
             results["y_pred_unscaled"],
@@ -209,9 +251,9 @@ def main() -> None:
             outputs_predictions_dir / "y_test_unscaled.npy",
             results["y_test_unscaled"],
         )
+        logger.info("Saved predictions to: %s", outputs_predictions_dir)
 
     logger.info("Saved metrics to: %s", metrics_path)
-    logger.info("Saved predictions to: %s", outputs_predictions_dir)
 
     logger.info(
         "Test summary | loss=%.4f rmse_scaled=%.4f rmse=%.4f mae=%.4f corr=%.4f r2=%.4f",
